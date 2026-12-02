@@ -4,8 +4,8 @@ import requests
 GEMINI_KEY = os.environ["GEMINI_API_KEY"].strip()
 LINKEDIN_TOKEN = os.environ["LINKEDIN_ACCESS_TOKEN"].strip()
 
-# Paste your ID starting with ACoAA... inside the quotes below:
-PERSON_ID = "ACoAABpSvU4BXXSCaeVt31yRRV5sMFq0-AJtlpQ"
+# Keep your working ACoAA... ID inside the quotes below:
+PERSON_ID = "PASTE_YOUR_ACoAA_ID_HERE"
 user_urn = f"urn:li:person:{PERSON_ID}"
 
 # 1. Generate the post using Gemini Free API
@@ -15,8 +15,12 @@ prompt = (
     "Do not use hashtags, emojis, or robotic buzzwords."
 )
 
-gemini_url = f"https://googleapis.com{GEMINI_KEY}"
-ai_res = requests.post(gemini_url, json={"contents": [{"parts": [{"text": prompt}]}]})
+gemini_url = "https://googleapis.com"
+ai_res = requests.post(
+    gemini_url,
+    params={"key": GEMINI_KEY},
+    json={"contents": [{"parts": [{"text": prompt}]}]}
+)
 if ai_res.status_code != 200:
     raise RuntimeError(f"Gemini API failed ({ai_res.status_code}): {ai_res.text}")
 
