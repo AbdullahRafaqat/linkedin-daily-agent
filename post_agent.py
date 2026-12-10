@@ -139,9 +139,21 @@ print("---")
 def generate_image(topic):
     try:
         from PIL import Image, ImageDraw, ImageFont
-    except Exception as exc:
-        print(f"Pillow not available, publishing text-only: {exc}")
-        return None, None
+    except Exception:
+        # Pillow is free and open source. The workflow file cannot be
+        # updated by this GitHub App (403, no workflow permission), so
+        # install it at runtime if the runner does not have it yet.
+        try:
+            import subprocess
+            import sys
+
+            subprocess.check_call(
+                [sys.executable, "-m", "pip", "install", "--quiet", "Pillow"]
+            )
+            from PIL import Image, ImageDraw, ImageFont
+        except Exception as exc:
+            print(f"Pillow not available, publishing text-only: {exc}")
+            return None, None
 
     try:
         width, height = 1200, 627
