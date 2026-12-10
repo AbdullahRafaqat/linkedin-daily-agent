@@ -1,4 +1,4 @@
-"""Daily LinkedIn post agent — digital marketing edition.
+"""Daily LinkedIn post agent — digital marketing edition, free images.
 
 What it does, every run:
   1. Picks today's topic from a rotating digital-marketing list
@@ -6,14 +6,16 @@ What it does, every run:
      product marketing, websites/CRO, and the other ad platforms).
   2. Writes a short, practical post about that topic with Gemini
      (gemini-3.5-flash-lite — gemini-2.5-flash was retired for new
-     users, 404 on 11 Dec 2026).
-  3. Generates a clean, well-designed illustration for the topic with
-     Gemini image generation (gemini-3.1-flash-lite-image, Nano Banana
-     2 Lite — Google's recommended replacement for gemini-2.5-flash-image).
-     NOTE: image generation is a paid Gemini API model with no free
-     tier, so if the image call fails (quota / billing / model), the
-     script logs a warning and still publishes the text-only post
-     instead of failing the whole run.
+     users, 404 on 11 Dec 2026). Text generation uses the free
+     Gemini tier already in use.
+  3. Builds a clean, well-designed illustration locally with Pillow —
+     no paid image model, no extra API key, no per-image cost.
+     It is a branded 1200x627 LinkedIn card: navy/teal gradient,
+     the topic as a large readable headline, a short subtitle, and
+     a simple chart motif. Because the text is drawn locally it
+     always renders correctly, unlike AI image models that often
+     garble words. If Pillow is unavailable for any reason, the
+     script still publishes the text-only post.
   4. Uploads the image to LinkedIn (registerUpload -> PUT -> ugcPosts
      with shareMediaCategory IMAGE) and publishes the post.
 
@@ -23,9 +25,10 @@ Secrets (GitHub repo Settings > Secrets and variables > Actions):
   hard-coded LinkedIn person ID is needed).
 """
 
-import base64
 import datetime
+import io
 import os
+import textwrap
 
 import requests
 
@@ -34,7 +37,6 @@ GEMINI_KEY = os.environ["GEMINI_API_KEY"].strip()
 LINKEDIN_TOKEN = os.environ["LINKEDIN_ACCESS_TOKEN"].strip()
 
 TEXT_MODEL = "gemini-3.5-flash-lite"
-IMAGE_MODEL = "gemini-3.1-flash-lite-image"
 
 # Rotating topics — one per day, in order, so the feed covers the
 # whole digital-marketing domain instead of repeating one theme.
@@ -130,54 +132,93 @@ print(post_text)
 print("---")
 
 
-# 2. Generate a well-designed image for the post.
+# 2. Build a free, well-designed image locally with Pillow.
+# No paid image API, no extra key, no per-image cost.
 # Returns (image_bytes, mime_type) or (None, None) on any failure —
 # a failed image must never kill the daily post.
 def generate_image(topic):
-    image_prompt = (
-        f"Clean, modern, professional LinkedIn post illustration about {topic}. "
-        f"Flat vector style, deep navy blue background with teal and amber accents, "
-        f"minimal abstract dashboard, charts, search and advertising icons, generous "
-        f"empty space. Large bold readable headline text, in plain English, exactly: "
-        f"'{topic.split(' — ')[0]}'. No small body text, no logos, no brand names, "
-        f"no people, no faces, no watermark."
-    )
-    url = (
-        "https://generativelanguage.googleapis.com/v1beta/"
-        f"models/{IMAGE_MODEL}:generateContent"
-    )
     try:
-        res = requests.post(
-            url,
-            params={"key": GEMINI_KEY},
-            json={
-                "contents": [{"parts": [{"text": image_prompt}]}],
-                "generationConfig": {
-                    "responseModalities": ["TEXT", "IMAGE"],
-                    "imageConfig": {"aspectRatio": "16:9"},
-                },
-            },
-            timeout=120,
-        )
-        if res.status_code != 200:
-            print(f"Image generation failed ({res.status_code}): {res.text[:500]}")
-            return None, None
-        for part in res.json()["candidates"][0]["content"]["parts"]:
-            inline = part.get("inlineData") or part.get("inline_data")
-            if inline and inline.get("data"):
-                return base64.b64decode(inline["data"]), inline.get(
-                    "mimeType", "image/png"
-                )
-        print("Image generation returned no image part.")
+        from PIL import Image, ImageDraw, ImageFont
+    except Exception as exc:
+        print(f"Pillow not available, publishing text-only: {exc}")
         return None, None
+
+    try:
+        width, height = 1200, 627
+        headline, _, subtitle = topic.partition(" — ")
+        headline = headline.strip()
+        subtitle = subtitle.strip()
+
+        # Vertical gradient: deep navy -> dark teal.
+        top = (11, 31, 58)
+        bottom = (14, 94, 94)
+        img = Image.new("RGB", (width, height), top)
+        draw = ImageDraw.Draw(img)
+        for y in range(height):
+            t = y / height
+            colour = tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3))
+            draw.line([(0, y), (width, y)], fill=colour)
+
+        # Decorative circles, top right.
+        draw.ellipse([980, -90, 1290, 220], outline=(255, 255, 255), width=2)
+        draw.ellipse([1040, -30, 1230, 160], fill=(20, 140, 140))
+        draw.ellipse([1120, 40, 1180, 100], fill=(245, 158, 11))
+
+        # Simple rising bar chart, bottom right.
+        bars = [70, 110, 150, 195, 240]
+        x = 880
+        for i, h in enumerate(bars):
+            colour = (245, 158, 11) if i == len(bars) - 1 else (45, 180, 170)
+            draw.rectangle([x, height - 90 - h, x + 48, height - 90], fill=colour)
+            x += 62
+
+        def load_font(bold, size):
+            for path in (
+                f"/usr/share/fonts/truetype/dejavu/DejaVuSans-{'Bold' if bold else ''}.ttf",
+                f"/usr/share/fonts/truetype/dejavu/DejaVuSans{'Bold' if bold else ''}.ttf",
+            ):
+                try:
+                    return ImageFont.truetype(path, size)
+                except Exception:
+                    continue
+            return ImageFont.load_default()
+
+        title_font = load_font(True, 76)
+        sub_font = load_font(False, 30)
+        small_font = load_font(True, 24)
+
+        # Accent bar + eyebrow.
+        draw.rectangle([80, 92, 150, 102], fill=(245, 158, 11))
+        draw.text((80, 120), "DIGITAL MARKETING  •  DAILY INSIGHT", font=small_font, fill=(180, 220, 220))
+
+        # Headline, wrapped to fit the left ~70% of the card.
+        lines = []
+        for raw in textwrap.wrap(headline, width=16):
+            lines.append(raw)
+        y = 175
+        for line in lines[:3]:
+            draw.text((80, y), line, font=title_font, fill=(255, 255, 255))
+            y += 92
+
+        # Subtitle, wrapped.
+        y += 10
+        for line in textwrap.wrap(subtitle, width=42)[:2]:
+            draw.text((80, y), line, font=sub_font, fill=(200, 230, 230))
+            y += 42
+
+        draw.text((80, height - 70), "Abdullah Rafaqat", font=small_font, fill=(255, 255, 255))
+
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue(), "image/png"
     except Exception as exc:  # noqa: BLE001 — image is best-effort only
-        print(f"Image generation error, continuing text-only: {exc}")
+        print(f"Image build error, continuing text-only: {exc}")
         return None, None
 
 
 image_bytes, image_mime = generate_image(TOPIC)
 if image_bytes:
-    print(f"Generated image ({len(image_bytes)} bytes, {image_mime}).")
+    print(f"Generated image locally ({len(image_bytes)} bytes, {image_mime}).")
 else:
     print("No image generated — publishing text-only.")
 
