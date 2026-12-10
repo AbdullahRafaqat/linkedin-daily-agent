@@ -48,10 +48,12 @@ prompt = (
 
 # FIX 1 — was "https://googleapis.com" (no model, no generateContent path,
 # so every run failed here in 6–16 seconds with a 404).
-# Full Gemini generateContent endpoint for gemini-2.5-flash:
+# Full Gemini generateContent endpoint for gemini-3.5-flash-lite:
+# gemini-2.5-flash was retired for new users (404 on 11 Dec 2026), and Google
+# directs 2.5-flash callers to gemini-3.5-flash-lite.
 gemini_url = (
     "https://generativelanguage.googleapis.com/v1beta/"
-    "models/gemini-2.5-flash:generateContent"
+    "models/gemini-3.5-flash-lite:generateContent"
 )
 
 ai_res = requests.post(
