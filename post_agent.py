@@ -142,18 +142,41 @@ print("---")
 # 2. Build a free image for the post.
 # Returns (image_bytes, mime_type) or (None, None) on any failure —
 # a failed image must never kill the daily post.
-def generate_image(topic):
+# Simple platform mark for the local card — a letter tile, not an
+# official logo. It gives each topic a recognisable platform cue.
+PLATFORM_MARKS = {
+    "Google Ads": "G",
+    "SEO": "SEO",
+    "AEO": "AEO",
+    "GEO": "GEO",
+    "Meta Ads": "f",
+    "LinkedIn Ads": "in",
+    "TikTok Ads": "♪",
+    "Microsoft Ads": "M",
+    "Google Analytics 4": "GA4",
+    "Google Search Console": "GSC",
+    "Website CRO": "CRO",
+    "Product marketing": "PM",
+    "Marketing analytics": "↗",
+    "Email marketing and marketing automation": "@",
+}
+
+
+def generate_image(topic, post_text=""):
     # Try the free Hugging Face FLUX.1-schnell model first, if a
     # free HF_TOKEN is set. No HF token = skip straight to Pillow.
+    # The image prompt includes the post copy, so the illustration
+    # resonates with what the post actually says.
     if HF_TOKEN:
         try:
             hf_prompt = (
-                f"Clean, modern, professional LinkedIn post illustration about "
-                f"{topic}. Flat vector style, deep navy blue background with teal "
-                f"and amber accents, minimal abstract dashboard, charts and "
-                f"advertising icons. Large bold readable headline text, in plain "
-                f"English, exactly: '{topic.split(' — ')[0]}'. No other text, "
-                f"no logos, no brand names, no people, no faces, no watermark."
+                f"Clean, modern, professional LinkedIn post illustration that "
+                f"visually matches this post copy: {post_text[:400]} "
+                f"Topic: {topic}. Flat vector style, deep navy blue background "
+                f"with teal and amber accents, minimal abstract dashboard, "
+                f"charts and advertising icons. Large bold readable headline "
+                f"text, in plain English, exactly: '{topic.split(' — ')[0]}'. "
+                f"No other text, no logos, no brand names, no watermark."
             )
             hf_res = requests.post(
                 "https://router.huggingface.co/hf-inference/models/"
@@ -243,6 +266,20 @@ def generate_image(topic):
         # "Daily Insight" labels on the image, as requested.
         draw.rectangle([80, 110, 150, 120], fill=(245, 158, 11))
 
+        # Platform mark tile, top right — a simple letter tile, not
+        # an official logo.
+        mark = PLATFORM_MARKS.get(headline, headline[:2])
+        mark_font = load_font(True, 64 if len(mark) <= 2 else 40)
+        draw.rounded_rectangle([1020, 80, 1120, 180], radius=18, fill=(20, 140, 140))
+        bbox = draw.textbbox((0, 0), mark, font=mark_font)
+        mw, mh = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        draw.text(
+            (1070 - mw / 2 - bbox[0], 130 - mh / 2 - bbox[1]),
+            mark,
+            font=mark_font,
+            fill=(255, 255, 255),
+        )
+
         # Headline, wrapped to fit the left ~70% of the card.
         lines = []
         for raw in textwrap.wrap(headline, width=16):
@@ -266,7 +303,7 @@ def generate_image(topic):
         return None, None
 
 
-image_bytes, image_mime = generate_image(TOPIC)
+image_bytes, image_mime = generate_image(TOPIC, post_text)
 if image_bytes:
     print(f"Generated image locally ({len(image_bytes)} bytes, {image_mime}).")
 else:
