@@ -62,6 +62,15 @@ TOPICS = [
 ]
 
 today = datetime.date.today()
+# Skip 11 Dec 2026 only, as requested by Abdullah on 11 Dec 2026:
+# several manual test posts already went out that day, so the
+# scheduled 09:00 PKT run that day must not post again. This check
+# does nothing on any other date, so normal daily posting resumes
+# on 12 Dec 2026 automatically — no need to undo it.
+if today == datetime.date(2026, 12, 11):
+    print("Skipping today's run (11 Dec 2026) as requested — no post published.")
+    raise SystemExit(0)
+
 TOPIC = TOPICS[today.toordinal() % len(TOPICS)]
 
 
