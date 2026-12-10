@@ -8,18 +8,18 @@ What it does, every run:
      (gemini-3.5-flash-lite — gemini-2.5-flash was retired for new
      users, 404 on 11 Dec 2026). Text generation uses the free
      Gemini tier already in use.
-  3. Builds an illustration for the post, free of charge:
-     - First, if a free Hugging Face token is set (HF_TOKEN secret,
-       free HF account, model black-forest-labs/FLUX.1-schnell),
-       it generates a richer AI illustration with that free model.
-     - Otherwise it builds a clean card locally with Pillow — no
-       paid image model, no extra API key, no per-image cost.
-     The card shows only the topic headline and subtitle — no
-     author name, no "Digital Marketing" / "Daily Insight" labels.
-     Because the text is drawn locally it always renders correctly,
-     unlike AI image models that often garble words. If the image
-     step fails for any reason, the script still publishes the
-     text-only post.
+  3. Builds the post image from a REAL stock photo — Option 1,
+     chosen 11 Dec 2026. No AI-generated illustration, so nothing
+     looks AI-generated. It searches Openverse (free, no API key,
+     openly licensed photos) for a real photo matching today's
+     topic, downloads it, crops it to 1200x627 and overlays the
+     topic headline and subtitle with Pillow. No paid image model,
+     no extra API key, no per-image cost. The image shows only the
+     topic headline and subtitle — no author name, no "Digital
+     Marketing" / "Daily Insight" labels. If no photo is found or
+     the download fails, it falls back to a clean minimal text card
+     built locally with Pillow. If the image step fails entirely,
+     the script still publishes the text-only post.
   4. Uploads the image to LinkedIn (registerUpload -> PUT -> ugcPosts
      with shareMediaCategory IMAGE) and publishes the post.
 
@@ -39,9 +39,6 @@ import requests
 
 GEMINI_KEY = os.environ["GEMINI_API_KEY"].strip()
 LINKEDIN_TOKEN = os.environ["LINKEDIN_ACCESS_TOKEN"].strip()
-# Optional, free: a Hugging Face token (free HF account) for the
-# FLUX.1-schnell image model. Leave it unset to use the local Pillow card.
-HF_TOKEN = os.environ.get("HF_TOKEN", "").strip()
 
 TEXT_MODEL = "gemini-3.5-flash-lite"
 
@@ -139,165 +136,173 @@ print(post_text)
 print("---")
 
 
-# 2. Build a free image for the post.
+# 2. Build the image from a REAL stock photo (Option 1).
 # Returns (image_bytes, mime_type) or (None, None) on any failure —
 # a failed image must never kill the daily post.
-# Simple platform mark for the local card — a letter tile, not an
-# official logo. It gives each topic a recognisable platform cue.
-PLATFORM_MARKS = {
-    "Google Ads": "G",
-    "SEO": "SEO",
-    "AEO": "AEO",
-    "GEO": "GEO",
-    "Meta Ads": "f",
-    "LinkedIn Ads": "in",
-    "TikTok Ads": "♪",
-    "Microsoft Ads": "M",
-    "Google Analytics 4": "GA4",
-    "Google Search Console": "GSC",
-    "Website CRO": "CRO",
-    "Product marketing": "PM",
-    "Marketing analytics": "↗",
-    "Email marketing and marketing automation": "@",
+# Photo queries, one per topic — chosen so the photo matches the
+# day's topic instead of being a generic image.
+PHOTO_QUERIES = {
+    "Google Ads": "person using laptop search engine advertising",
+    "SEO": "laptop analytics dashboard charts",
+    "AEO": "person asking voice assistant smart speaker",
+    "GEO": "person using laptop artificial intelligence search",
+    "Meta Ads": "person using smartphone social media",
+    "LinkedIn Ads": "business professionals meeting office laptop",
+    "TikTok Ads": "person filming short video smartphone",
+    "Microsoft Ads": "person using laptop search engine",
+    "Google Analytics 4": "laptop analytics dashboard charts",
+    "Google Search Console": "laptop website analytics",
+    "Website CRO": "person using laptop website design",
+    "Product marketing": "business team meeting presentation",
+    "Marketing analytics": "business team reviewing charts laptop",
+    "Email marketing and marketing automation": "person using laptop email marketing",
 }
 
 
-def generate_image(topic, post_text=""):
-    # Try the free Hugging Face FLUX.1-schnell model first, if a
-    # free HF_TOKEN is set. No HF token = skip straight to Pillow.
-    # The image prompt includes the post copy, so the illustration
-    # resonates with what the post actually says.
-    if HF_TOKEN:
-        try:
-            hf_prompt = (
-                f"Clean, modern, professional LinkedIn post illustration that "
-                f"visually matches this post copy: {post_text[:400]} "
-                f"Topic: {topic}. Flat vector style, deep navy blue background "
-                f"with teal and amber accents, minimal abstract dashboard, "
-                f"charts and advertising icons. Large bold readable headline "
-                f"text, in plain English, exactly: '{topic.split(' — ')[0]}'. "
-                f"No other text, no logos, no brand names, no watermark."
-            )
-            hf_res = requests.post(
-                "https://router.huggingface.co/hf-inference/models/"
-                "black-forest-labs/FLUX.1-schnell",
-                headers={"Authorization": f"Bearer {HF_TOKEN}"},
-                json={"inputs": hf_prompt},
-                timeout=120,
-            )
-            if (
-                hf_res.status_code == 200
-                and "image" in hf_res.headers.get("Content-Type", "")
-                and len(hf_res.content) > 10000
-            ):
-                print("Generated image with free FLUX.1-schnell model.")
-                return hf_res.content, "image/jpeg"
-            print(
-                f"Free HF image failed ({hf_res.status_code}), "
-                "falling back to local card."
-            )
-        except Exception as exc:  # noqa: BLE001 — fall back to Pillow
-            print(f"Free HF image error, falling back to local card: {exc}")
-
-    # Local Pillow card — free, no key, no per-image cost.
+def _load_pillow():
     try:
         from PIL import Image, ImageDraw, ImageFont
+
+        return Image, ImageDraw, ImageFont
     except Exception:
         # Pillow is free and open source. The workflow file cannot be
         # updated by this GitHub App (403, no workflow permission), so
         # install it at runtime if the runner does not have it yet.
-        try:
-            import subprocess
-            import sys
+        import subprocess
+        import sys
 
-            subprocess.check_call(
-                [sys.executable, "-m", "pip", "install", "--quiet", "Pillow"]
-            )
-            from PIL import Image, ImageDraw, ImageFont
-        except Exception as exc:
-            print(f"Pillow not available, publishing text-only: {exc}")
-            return None, None
-
-    try:
-        width, height = 1200, 627
-        headline, _, subtitle = topic.partition(" — ")
-        headline = headline.strip()
-        subtitle = subtitle.strip()
-
-        # Vertical gradient: deep navy -> dark teal.
-        top = (11, 31, 58)
-        bottom = (14, 94, 94)
-        img = Image.new("RGB", (width, height), top)
-        draw = ImageDraw.Draw(img)
-        for y in range(height):
-            t = y / height
-            colour = tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3))
-            draw.line([(0, y), (width, y)], fill=colour)
-
-        # Decorative circles, top right.
-        draw.ellipse([980, -90, 1290, 220], outline=(255, 255, 255), width=2)
-        draw.ellipse([1040, -30, 1230, 160], fill=(20, 140, 140))
-        draw.ellipse([1120, 40, 1180, 100], fill=(245, 158, 11))
-
-        # Simple rising bar chart, bottom right.
-        bars = [70, 110, 150, 195, 240]
-        x = 880
-        for i, h in enumerate(bars):
-            colour = (245, 158, 11) if i == len(bars) - 1 else (45, 180, 170)
-            draw.rectangle([x, height - 90 - h, x + 48, height - 90], fill=colour)
-            x += 62
-
-        def load_font(bold, size):
-            for path in (
-                f"/usr/share/fonts/truetype/dejavu/DejaVuSans-{'Bold' if bold else ''}.ttf",
-                f"/usr/share/fonts/truetype/dejavu/DejaVuSans{'Bold' if bold else ''}.ttf",
-            ):
-                try:
-                    return ImageFont.truetype(path, size)
-                except Exception:
-                    continue
-            return ImageFont.load_default()
-
-        title_font = load_font(True, 76)
-        sub_font = load_font(False, 30)
-        small_font = load_font(True, 24)
-
-        # Accent bar only — no author name, no "Digital Marketing" /
-        # "Daily Insight" labels on the image, as requested.
-        draw.rectangle([80, 110, 150, 120], fill=(245, 158, 11))
-
-        # Platform mark tile, top right — a simple letter tile, not
-        # an official logo.
-        mark = PLATFORM_MARKS.get(headline, headline[:2])
-        mark_font = load_font(True, 64 if len(mark) <= 2 else 40)
-        draw.rounded_rectangle([1020, 80, 1120, 180], radius=18, fill=(20, 140, 140))
-        bbox = draw.textbbox((0, 0), mark, font=mark_font)
-        mw, mh = bbox[2] - bbox[0], bbox[3] - bbox[1]
-        draw.text(
-            (1070 - mw / 2 - bbox[0], 130 - mh / 2 - bbox[1]),
-            mark,
-            font=mark_font,
-            fill=(255, 255, 255),
+        subprocess.check_call(
+            [sys.executable, "-m", "pip", "install", "--quiet", "Pillow"]
         )
+        from PIL import Image, ImageDraw, ImageFont
 
-        # Headline, wrapped to fit the left ~70% of the card.
-        lines = []
-        for raw in textwrap.wrap(headline, width=16):
-            lines.append(raw)
-        y = 160
-        for line in lines[:3]:
-            draw.text((80, y), line, font=title_font, fill=(255, 255, 255))
-            y += 92
+        return Image, ImageDraw, ImageFont
 
-        # Subtitle, wrapped.
-        y += 15
-        for line in textwrap.wrap(subtitle, width=42)[:2]:
-            draw.text((80, y), line, font=sub_font, fill=(200, 230, 230))
-            y += 42
 
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        return buf.getvalue(), "image/png"
+def _font(ImageFont, bold, size):
+    for path in (
+        f"/usr/share/fonts/truetype/dejavu/DejaVuSans-{'Bold' if bold else ''}.ttf",
+        f"/usr/share/fonts/truetype/dejavu/DejaVuSans{'Bold' if bold else ''}.ttf",
+    ):
+        try:
+            return ImageFont.truetype(path, size)
+        except Exception:
+            continue
+    return ImageFont.load_default()
+
+
+def _overlay_text(img, headline, subtitle):
+    """Overlay headline + subtitle on a 1200x627 image, like Option 1."""
+    from PIL import ImageDraw
+
+    draw = ImageDraw.Draw(img, "RGBA")
+    # Dark bands top and bottom so white text stays readable.
+    draw.rectangle([0, 0, 1200, 250], fill=(11, 31, 58, 175))
+    draw.rectangle([0, 500, 1200, 627], fill=(11, 31, 58, 165))
+    draw.rectangle([80, 78, 150, 88], fill=(245, 158, 11))
+    # _font needs ImageFont; import it here to keep the helper small.
+    from PIL import ImageFont
+
+    title_font = _font(ImageFont, True, 84)
+    sub_font = _font(ImageFont, False, 32)
+    foot_font = _font(ImageFont, False, 30)
+    draw.text((80, 100), headline, font=title_font, fill=(255, 255, 255))
+    y = 205
+    for line in textwrap.wrap(subtitle, width=48)[:2]:
+        draw.text((80, y), line, font=sub_font, fill=(230, 240, 240))
+        y += 42
+    return img
+
+
+def _minimal_card(topic):
+    """Fallback: clean minimal text card (Option 2 style), no photo."""
+    Image, ImageDraw, ImageFont = _load_pillow()
+    width, height = 1200, 627
+    headline, _, subtitle = topic.partition(" — ")
+    img = Image.new("RGB", (width, height), (11, 31, 58))
+    draw = ImageDraw.Draw(img)
+    for y in range(height):
+        t = y / height
+        colour = (int(11 + 3 * t), int(31 + 63 * t), int(58 + 36 * t))
+        draw.line([(0, y), (width, y)], fill=colour)
+    draw.rectangle([80, 110, 150, 120], fill=(245, 158, 11))
+    title_font = _font(ImageFont, True, 96)
+    sub_font = _font(ImageFont, False, 36)
+    draw.text((80, 160), headline.strip(), font=title_font, fill=(255, 255, 255))
+    y = 300
+    for line in textwrap.wrap(subtitle.strip(), width=48)[:2]:
+        draw.text((80, y), line, font=sub_font, fill=(200, 230, 230))
+        y += 48
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue(), "image/png"
+
+
+def generate_image(topic, post_text=""):
+    headline, _, subtitle = topic.partition(" — ")
+    headline = headline.strip()
+    subtitle = subtitle.strip()
+    query = PHOTO_QUERIES.get(headline, headline + " business marketing")
+    # Openverse: free, no API key, openly licensed photos.
+    try:
+        search = requests.get(
+            "https://api.openverse.org/v1/images/",
+            params={
+                "q": query,
+                "license_type": "commercial",
+                "page_size": 5,
+            },
+            timeout=30,
+        )
+        if search.status_code == 200:
+            for result in search.json().get("results", []):
+                url = result.get("url")
+                if not url:
+                    continue
+                try:
+                    photo_res = requests.get(
+                        url,
+                        headers={"User-Agent": "linkedin-daily-agent/1.0"},
+                        timeout=30,
+                    )
+                    if (
+                        photo_res.status_code != 200
+                        or "image" not in photo_res.headers.get("Content-Type", "")
+                        or len(photo_res.content) < 20000
+                    ):
+                        continue
+                    Image, ImageDraw, ImageFont = _load_pillow()
+                    photo = Image.open(io.BytesIO(photo_res.content)).convert("RGB")
+                    # Crop to 1200x627.
+                    w, h = photo.size
+                    target = 1200 / 627
+                    if w / h > target:
+                        nw = int(h * target)
+                        x = (w - nw) // 2
+                        photo = photo.crop((x, 0, x + nw, h))
+                    else:
+                        nh = int(w / target)
+                        y = (h - nh) // 2
+                        photo = photo.crop((0, y, w, y + nh))
+                    photo = photo.resize((1200, 627))
+                    photo = _overlay_text(photo, headline, subtitle)
+                    buf = io.BytesIO()
+                    photo.save(buf, format="JPEG", quality=92)
+                    print(f"Real stock photo used: {url}")
+                    print(
+                        f"Photo credit: {result.get('creator', 'unknown')} "
+                        f"({result.get('license', 'unknown')}) — "
+                        f"{result.get('foreign_landing_url', '')}"
+                    )
+                    return buf.getvalue(), "image/jpeg"
+                except Exception as exc:  # noqa: BLE001 — try next photo
+                    print(f"Stock photo download failed, trying next: {exc}")
+                    continue
+        print("No usable stock photo found, falling back to minimal card.")
+    except Exception as exc:  # noqa: BLE001 — fall back to minimal card
+        print(f"Stock photo search failed, falling back to minimal card: {exc}")
+    try:
+        return _minimal_card(topic)
     except Exception as exc:  # noqa: BLE001 — image is best-effort only
         print(f"Image build error, continuing text-only: {exc}")
         return None, None
