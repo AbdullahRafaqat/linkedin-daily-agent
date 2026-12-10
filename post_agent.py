@@ -8,14 +8,18 @@ What it does, every run:
      (gemini-3.5-flash-lite — gemini-2.5-flash was retired for new
      users, 404 on 11 Dec 2026). Text generation uses the free
      Gemini tier already in use.
-  3. Builds a clean, well-designed illustration locally with Pillow —
-     no paid image model, no extra API key, no per-image cost.
-     It is a branded 1200x627 LinkedIn card: navy/teal gradient,
-     the topic as a large readable headline, a short subtitle, and
-     a simple chart motif. Because the text is drawn locally it
-     always renders correctly, unlike AI image models that often
-     garble words. If Pillow is unavailable for any reason, the
-     script still publishes the text-only post.
+  3. Builds an illustration for the post, free of charge:
+     - First, if a free Hugging Face token is set (HF_TOKEN secret,
+       free HF account, model black-forest-labs/FLUX.1-schnell),
+       it generates a richer AI illustration with that free model.
+     - Otherwise it builds a clean card locally with Pillow — no
+       paid image model, no extra API key, no per-image cost.
+     The card shows only the topic headline and subtitle — no
+     author name, no "Digital Marketing" / "Daily Insight" labels.
+     Because the text is drawn locally it always renders correctly,
+     unlike AI image models that often garble words. If the image
+     step fails for any reason, the script still publishes the
+     text-only post.
   4. Uploads the image to LinkedIn (registerUpload -> PUT -> ugcPosts
      with shareMediaCategory IMAGE) and publishes the post.
 
@@ -35,6 +39,9 @@ import requests
 
 GEMINI_KEY = os.environ["GEMINI_API_KEY"].strip()
 LINKEDIN_TOKEN = os.environ["LINKEDIN_ACCESS_TOKEN"].strip()
+# Optional, free: a Hugging Face token (free HF account) for the
+# FLUX.1-schnell image model. Leave it unset to use the local Pillow card.
+HF_TOKEN = os.environ.get("HF_TOKEN", "").strip()
 
 TEXT_MODEL = "gemini-3.5-flash-lite"
 
@@ -132,11 +139,44 @@ print(post_text)
 print("---")
 
 
-# 2. Build a free, well-designed image locally with Pillow.
-# No paid image API, no extra key, no per-image cost.
+# 2. Build a free image for the post.
 # Returns (image_bytes, mime_type) or (None, None) on any failure —
 # a failed image must never kill the daily post.
 def generate_image(topic):
+    # Try the free Hugging Face FLUX.1-schnell model first, if a
+    # free HF_TOKEN is set. No HF token = skip straight to Pillow.
+    if HF_TOKEN:
+        try:
+            hf_prompt = (
+                f"Clean, modern, professional LinkedIn post illustration about "
+                f"{topic}. Flat vector style, deep navy blue background with teal "
+                f"and amber accents, minimal abstract dashboard, charts and "
+                f"advertising icons. Large bold readable headline text, in plain "
+                f"English, exactly: '{topic.split(' — ')[0]}'. No other text, "
+                f"no logos, no brand names, no people, no faces, no watermark."
+            )
+            hf_res = requests.post(
+                "https://router.huggingface.co/hf-inference/models/"
+                "black-forest-labs/FLUX.1-schnell",
+                headers={"Authorization": f"Bearer {HF_TOKEN}"},
+                json={"inputs": hf_prompt},
+                timeout=120,
+            )
+            if (
+                hf_res.status_code == 200
+                and "image" in hf_res.headers.get("Content-Type", "")
+                and len(hf_res.content) > 10000
+            ):
+                print("Generated image with free FLUX.1-schnell model.")
+                return hf_res.content, "image/jpeg"
+            print(
+                f"Free HF image failed ({hf_res.status_code}), "
+                "falling back to local card."
+            )
+        except Exception as exc:  # noqa: BLE001 — fall back to Pillow
+            print(f"Free HF image error, falling back to local card: {exc}")
+
+    # Local Pillow card — free, no key, no per-image cost.
     try:
         from PIL import Image, ImageDraw, ImageFont
     except Exception:
@@ -199,26 +239,24 @@ def generate_image(topic):
         sub_font = load_font(False, 30)
         small_font = load_font(True, 24)
 
-        # Accent bar + eyebrow.
-        draw.rectangle([80, 92, 150, 102], fill=(245, 158, 11))
-        draw.text((80, 120), "DIGITAL MARKETING  •  DAILY INSIGHT", font=small_font, fill=(180, 220, 220))
+        # Accent bar only — no author name, no "Digital Marketing" /
+        # "Daily Insight" labels on the image, as requested.
+        draw.rectangle([80, 110, 150, 120], fill=(245, 158, 11))
 
         # Headline, wrapped to fit the left ~70% of the card.
         lines = []
         for raw in textwrap.wrap(headline, width=16):
             lines.append(raw)
-        y = 175
+        y = 160
         for line in lines[:3]:
             draw.text((80, y), line, font=title_font, fill=(255, 255, 255))
             y += 92
 
         # Subtitle, wrapped.
-        y += 10
+        y += 15
         for line in textwrap.wrap(subtitle, width=42)[:2]:
             draw.text((80, y), line, font=sub_font, fill=(200, 230, 230))
             y += 42
-
-        draw.text((80, height - 70), "Abdullah Rafaqat", font=small_font, fill=(255, 255, 255))
 
         buf = io.BytesIO()
         img.save(buf, format="PNG")
