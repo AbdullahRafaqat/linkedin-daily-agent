@@ -393,6 +393,18 @@ def generate_image(topic, post_text=""):
                 candidates.append(candidate)
         if len(candidates) >= 30:
             break
+    # Prefer curated stock libraries (StockSnap / Rawpixel / Pexels)
+    # over general Flickr uploads, which are often dated or off-topic
+    # and look bad on a mature profile.
+    def _quality(candidate):
+        url = candidate["url"]
+        if "pexels.com" in url:
+            return 0
+        if "stocksnap.io" in url or "rawpixel.com" in url:
+            return 1
+        return 2
+
+    candidates.sort(key=_quality)
     print(f"Licensed photo candidates found: {len(candidates)}")
 
     if candidates:
