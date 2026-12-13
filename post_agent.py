@@ -368,7 +368,177 @@ def _pexels_candidates(query):
     return out
 
 
+
+# --- Designed graphics (chosen 14 Dec 2026) ---
+# Original artwork built from the post theme: no stock photo, no
+# copied image, relevant to the copy every time. Layout is fixed:
+# text column on the left (max 540px wide), visual card on the
+# right, so elements never overlap or cut the text.
+_TOPIC_STYLE = {
+    "Google Ads": ((8, 47, 73), (14, 116, 144), (125, 211, 252), "search"),
+    "SEO": ((20, 83, 45), (21, 128, 61), (134, 239, 172), "ranking"),
+    "AEO": ((76, 29, 149), (124, 58, 237), (196, 181, 253), "voice"),
+    "GEO": ((30, 27, 75), (67, 56, 202), (165, 180, 252), "chat"),
+    "Meta Ads": ((12, 74, 110), (2, 132, 199), (125, 211, 252), "phone"),
+    "LinkedIn Ads": ((12, 45, 92), (10, 102, 194), (147, 197, 253), "targeting"),
+    "TikTok Ads": ((17, 24, 39), (55, 65, 81), (249, 168, 212), "video"),
+    "Microsoft Ads": ((8, 47, 73), (14, 116, 144), (125, 211, 252), "targeting"),
+    "Google Analytics 4": ((17, 24, 39), (30, 58, 138), (147, 197, 253), "chart"),
+    "Google Search Console": ((19, 78, 74), (13, 148, 136), (153, 246, 228), "chart"),
+    "Website CRO": ((124, 45, 18), (234, 88, 12), (253, 186, 116), "funnel"),
+    "Product marketing": ((88, 28, 135), (147, 51, 234), (216, 180, 254), "launch"),
+    "Marketing analytics": ((17, 24, 39), (30, 58, 138), (147, 197, 253), "chart"),
+    "Email marketing and marketing automation": ((80, 7, 36), (190, 24, 93), (249, 168, 212), "inbox"),
+}
+
+
+def _wrap_to_width(draw, text, font, max_width, max_lines):
+    words = text.split()
+    lines, line = [], ""
+    for word in words:
+        trial = f"{line} {word}".strip()
+        if draw.textlength(trial, font=font) <= max_width:
+            line = trial
+        else:
+            if line:
+                lines.append(line)
+            line = word
+            if len(lines) >= max_lines:
+                break
+    if line and len(lines) < max_lines:
+        lines.append(line)
+    return lines[:max_lines]
+
+
+def _fit_font(draw, text, bold, start_size, max_width, max_lines):
+    from PIL import ImageFont
+
+    size = start_size
+    while size > 30:
+        font = _font(ImageFont, bold, size)
+        lines = _wrap_to_width(draw, text, font, max_width, max_lines + 2)
+        if len(lines) <= max_lines:
+            return font, lines
+        size -= 4
+    font = _font(ImageFont, bold, size)
+    return font, _wrap_to_width(draw, text, font, max_width, max_lines)
+
+
+def _designed_graphic(topic, post_text=""):
+    from PIL import Image, ImageDraw, ImageFont
+
+    headline_topic, _, subtitle = topic.partition(" — ")
+    headline_topic = headline_topic.strip()
+    subtitle = subtitle.strip()
+    top, bottom, accent, visual = _TOPIC_STYLE.get(
+        headline_topic, ((17, 24, 39), (30, 58, 138), (147, 197, 253), "chart")
+    )
+
+    # Headline from the post hook (first sentence), body from the next.
+    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+", post_text.strip()) if x.strip()]
+    hook = sentences[0] if sentences else headline_topic
+    if len(hook) > 90:
+        hook = hook[:87].rsplit(" ", 1)[0] + "…"
+    body = " ".join(sentences[1:3]) if len(sentences) > 1 else subtitle
+    if len(body) > 180:
+        body = body[:177].rsplit(" ", 1)[0] + "…"
+
+    img = Image.new("RGB", (1200, 627), top)
+    draw = ImageDraw.Draw(img, "RGBA")
+    for y in range(627):
+        t = y / 627
+        draw.line([(0, y), (1200, y)], fill=tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3)))
+    for x, y, r in [(1080, 60, 200), (1140, 540, 150), (60, 580, 110)]:
+        draw.ellipse([x - r, y - r, x + r, y + r], fill=(255, 255, 255, 22))
+
+    # Left text column: x 64..604, never under the card (starts 650).
+    draw.text((64, 52), headline_topic.upper(), font=_font(ImageFont, True, 29), fill=accent)
+    hook_font, hook_lines = _fit_font(draw, hook, True, 56, 520, 3)
+    y = 100
+    for line in hook_lines:
+        draw.text((64, y), line, font=hook_font, fill=(255, 255, 255))
+        y += int(hook_font.size * 1.18)
+    y += 18
+    body_font = _font(ImageFont, False, 30)
+    for line in _wrap_to_width(draw, body, body_font, 520, 4):
+        draw.text((64, y), line, font=body_font, fill=(226, 238, 245))
+        y += 40
+    draw.rectangle([64, 548, 136, 556], fill=accent)
+    draw.text((64, 568), subtitle, font=_font(ImageFont, False, 25), fill=(205, 225, 235))
+
+    # Right visual card: x 650..1136.
+    draw.rounded_rectangle([650, 88, 1136, 539], radius=26, fill=(255, 255, 255, 246))
+    ink, grey = (15, 23, 42), (100, 116, 139)
+    if visual == "chart":
+        draw.text((690, 118), "Performance", font=_font(ImageFont, True, 29), fill=ink)
+        vals = [45, 70, 55, 95, 130, 175]
+        cols = [(59, 130, 246), (245, 158, 11), (20, 184, 166), (236, 72, 153), (99, 102, 241), (34, 197, 94)]
+        for i, v in enumerate(vals):
+            x = 700 + i * 68
+            draw.rounded_rectangle([x, 455 - v, x + 42, 455], radius=8, fill=cols[i])
+        draw.line([(690, 455), (1100, 455)], fill=(148, 163, 184), width=3)
+        draw.text((690, 475), "Growth that compounds", font=_font(ImageFont, True, 28), fill=(22, 163, 74))
+    elif visual == "ranking":
+        draw.text((690, 118), "Search ranking", font=_font(ImageFont, True, 29), fill=ink)
+        rows = [("#1", "Your guide", True), ("#2", "Competitor A", False), ("#3", "Competitor B", False), ("#4", "Directory listing", False)]
+        for i, (rank, label, first) in enumerate(rows):
+            yy = 175 + i * 82
+            draw.rounded_rectangle([690, yy, 1096, yy + 60], radius=14,
+                                   fill=(240, 253, 244) if first else (248, 250, 252),
+                                   outline=(34, 197, 94) if first else (226, 232, 240), width=3)
+            draw.text((712, yy + 14), rank, font=_font(ImageFont, True, 28), fill=(22, 163, 74) if first else (71, 85, 105))
+            draw.text((790, yy + 16), label, font=_font(ImageFont, False, 27), fill=ink)
+    elif visual in ("targeting", "search"):
+        draw.text((690, 118), "Audience targeting", font=_font(ImageFont, True, 29), fill=ink)
+        draw.rounded_rectangle([690, 165, 1096, 225], radius=30, outline=(148, 163, 184), width=3)
+        draw.text((720, 180), "B2B software", font=_font(ImageFont, False, 28), fill=(51, 65, 85))
+        rows = [("Job title", "Marketing Director"), ("Company size", "51–200"), ("Industry", "SaaS / B2B")]
+        cols = [(14, 116, 144), (245, 158, 11), (20, 184, 166)]
+        for i, (label, val) in enumerate(rows):
+            yy = 260 + i * 82
+            draw.ellipse([695, yy + 6, 725, yy + 36], fill=cols[i])
+            draw.text((745, yy), label, font=_font(ImageFont, True, 27), fill=ink)
+            draw.text((745, yy + 34), val, font=_font(ImageFont, False, 25), fill=grey)
+    elif visual == "funnel":
+        draw.text((690, 118), "Conversion funnel", font=_font(ImageFont, True, 29), fill=ink)
+        rows = [("Visitors", "10,000", 380), ("Leads", "1,240", 300), ("Customers", "186", 210)]
+        cols = [(59, 130, 246), (245, 158, 11), (34, 197, 94)]
+        for i, (label, val, w) in enumerate(rows):
+            yy = 190 + i * 105
+            x = 893 - w // 2
+            draw.rounded_rectangle([x, yy, x + w, yy + 72], radius=16, fill=cols[i])
+            draw.text((893 - draw.textlength(label, font=_font(ImageFont, True, 27)) / 2, yy + 8), label, font=_font(ImageFont, True, 27), fill=(255, 255, 255))
+            draw.text((893 - draw.textlength(val, font=_font(ImageFont, False, 24)) / 2, yy + 40), val, font=_font(ImageFont, False, 24), fill=(255, 255, 255))
+    elif visual in ("phone", "video", "inbox", "voice", "chat", "launch"):
+        labels = {
+            "phone": ("Social feed", ["Sponsored post", "Engaged audience", "Leads, not likes"]),
+            "video": ("Short-form video", ["Hook in 2 seconds", "Spark the winners", "Watch time wins"]),
+            "inbox": ("Email automation", ["Welcome flow", "Abandoned cart", "Win-back campaign"]),
+            "voice": ("Voice answers", ["Ask a question", "Get one answer", "Be that answer"]),
+            "chat": ("AI search", ["User asks AI", "AI cites sources", "Be cited"]),
+            "launch": ("Product launch", ["Positioning first", "Proof over features", "Launch, then learn"]),
+        }
+        title, rows = labels[visual]
+        draw.text((690, 118), title, font=_font(ImageFont, True, 29), fill=ink)
+        cols = [(59, 130, 246), (245, 158, 11), (20, 184, 166)]
+        for i, label in enumerate(rows):
+            yy = 190 + i * 105
+            draw.rounded_rectangle([690, yy, 1096, yy + 78], radius=16, fill=(248, 250, 252), outline=(226, 232, 240), width=2)
+            draw.ellipse([715, yy + 24, 745, yy + 54], fill=cols[i])
+            draw.text((765, yy + 24), label, font=_font(ImageFont, False, 28), fill=ink)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=92)
+    return buf.getvalue(), "image/jpeg"
+
+
 def generate_image(topic, post_text=""):
+    # Designed graphic first (chosen 14 Dec 2026): original, relevant
+    # to the post theme, no stock-photo lottery.
+    try:
+        print("Building designed graphic from post theme.")
+        return _designed_graphic(topic, post_text)
+    except Exception as exc:  # noqa: BLE001 — fall through to photo/card
+        print(f"Designed graphic failed, falling back: {exc}")
     headline, _, subtitle = topic.partition(" — ")
     headline = headline.strip()
     subtitle = subtitle.strip()
