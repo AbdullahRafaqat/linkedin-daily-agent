@@ -534,11 +534,17 @@ def _designed_graphic(topic, post_text=""):
 def generate_image(topic, post_text=""):
     # Designed graphic first (chosen 14 Dec 2026): original, relevant
     # to the post theme, no stock-photo lottery.
+    # IMPORTANT: Pillow must be loaded/installed BEFORE this — in
+    # GitHub Actions it is not preinstalled, and the first test run
+    # (14 Dec 2026, ~01:43 PKT) silently fell back to the old stock
+    # photo because PIL was missing at this point.
+    _load_pillow()
     try:
         print("Building designed graphic from post theme.")
         return _designed_graphic(topic, post_text)
-    except Exception as exc:  # noqa: BLE001 — fall through to photo/card
-        print(f"Designed graphic failed, falling back: {exc}")
+    except Exception as exc:  # noqa: BLE001 — minimal card, never stock
+        print(f"Designed graphic failed, using minimal card: {exc}")
+        return _minimal_card(topic)
     headline, _, subtitle = topic.partition(" — ")
     headline = headline.strip()
     subtitle = subtitle.strip()
