@@ -285,12 +285,23 @@ def _openverse_candidates(query):
     """Openly licensed photo candidates from Openverse (free, no key)."""
     out = []
     try:
-        search = requests.get(
-            "https://api.openverse.org/v1/images/",
-            params={"q": query, "license_type": "commercial", "page_size": 20},
-            timeout=30,
-        )
-        if search.status_code == 200:
+        # Curated stock libraries only (StockSnap + Rawpixel, CC0).
+        # General Flickr uploads produced irrelevant images (e.g. a
+        # pink van for Microsoft Ads, 14 Dec 2026) that look bad on a
+        # mature profile, so they are excluded entirely.
+        results = []
+        for source in ("stocksnap", "rawpixel"):
+            search = requests.get(
+                "https://api.openverse.org/v1/images/",
+                params={
+                    "q": query, "license_type": "commercial",
+                    "page_size": 20, "source": source,
+                },
+                timeout=30,
+            )
+            if search.status_code == 200:
+                results.extend(search.json().get("results", []))
+        if results:
             relevant = {
                 "laptop", "computer", "office", "business", "person", "people",
                 "man", "woman", "meeting", "team", "work", "working", "screen",
@@ -304,7 +315,7 @@ def _openverse_candidates(query):
                 "illustration", "painting", "animal", "dog", "cat", "food",
                 "screenshot", "diagram", "infographic", "slide", "slides",
             }
-            for result in search.json().get("results", []):
+            for result in results:
                 url = result.get("url")
                 tags = {(t.get("name") or "").lower() for t in (result.get("tags") or [])}
                 if tags & irrelevant:
