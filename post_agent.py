@@ -9,17 +9,23 @@ What it does, every run:
      users, 404 on 11 Dec 2026). Text generation uses the free
      Gemini tier already in use.
   3. Builds the post image from a REAL stock photo — Option 1,
-     chosen 11 Dec 2026. No AI-generated illustration, so nothing
-     looks AI-generated. It searches Openverse (free, no API key,
-     openly licensed photos) for a real photo matching today's
-     topic, downloads it, crops it to 1200x627 and overlays the
-     topic headline and subtitle with Pillow. No paid image model,
-     no extra API key, no per-image cost. The image shows only the
-     topic headline and subtitle — no author name, no "Digital
-     Marketing" / "Daily Insight" labels. If no photo is found or
-     the download fails, it falls back to a clean minimal text card
-     built locally with Pillow. If the image step fails entirely,
-     the script still publishes the text-only post.
+     chosen 11 Dec 2026, varied 14 Dec 2026 after Abdullah said the
+     images looked identical. No AI-generated illustration, so
+     nothing looks AI-generated. Keywords are taken from today's
+     post copy plus the topic, then openly licensed photos are
+     searched on Openverse (free, no API key). Google Images is NOT used: images there are mostly
+     copyrighted, and reposting them on a mature LinkedIn profile
+     risks copyright takedowns. A large candidate pool is collected
+     and the photo is chosen by a hash of the date and post text,
+     so different posts get different photos instead of always the
+     first search result. The photo is cropped to 1200x627 with a
+     small headline panel (accent colour varies by post). No paid
+     image model, no extra API key, no per-image cost. The image
+     shows only the topic headline and subtitle — no author name,
+     no "Digital Marketing" / "Daily Insight" labels. If no photo
+     is found or the download fails, it falls back to a clean
+     minimal text card built locally with Pillow. If the image step
+     fails entirely, the script still publishes the text-only post.
   4. Uploads the image to LinkedIn (registerUpload -> PUT -> ugcPosts
      with shareMediaCategory IMAGE) and publishes the post.
 
@@ -30,7 +36,9 @@ Secrets (GitHub repo Settings > Secrets and variables > Actions):
 """
 
 import datetime
+import hashlib
 import io
+import re
 import os
 import textwrap
 
@@ -150,22 +158,47 @@ print("---")
 # a failed image must never kill the daily post.
 # Photo queries, one per topic — chosen so the photo matches the
 # day's topic instead of being a generic image.
+# Several different photo searches per topic, so the same topic does
+# not always return the same first photo. Keywords from the post copy
+# are added on top of these at runtime.
 PHOTO_QUERIES = {
-    "Google Ads": "person using laptop search engine advertising",
-    "SEO": "laptop analytics dashboard charts",
-    "AEO": "person asking voice assistant smart speaker",
-    "GEO": "person using laptop artificial intelligence search",
-    "Meta Ads": "person using smartphone social media",
-    "LinkedIn Ads": "business professionals meeting office laptop",
-    "TikTok Ads": "person filming short video smartphone",
-    "Microsoft Ads": "person using laptop search engine",
-    "Google Analytics 4": "laptop analytics dashboard charts",
-    "Google Search Console": "laptop website analytics",
-    "Website CRO": "person using laptop website design",
-    "Product marketing": "business team meeting presentation",
-    "Marketing analytics": "business team reviewing charts laptop",
-    "Email marketing and marketing automation": "person using laptop email marketing",
+    "Google Ads": ["online advertising", "laptop office", "digital marketing", "computer advertising"],
+    "SEO": ["analytics charts", "laptop office", "search engine", "website laptop"],
+    "AEO": ["smart speaker", "voice assistant", "smartphone person", "home technology"],
+    "GEO": ["artificial intelligence", "laptop office", "computer technology", "chatbot screen"],
+    "Meta Ads": ["smartphone person", "social media", "mobile phone", "person cafe phone"],
+    "LinkedIn Ads": ["business meeting", "professional networking", "office team", "business people"],
+    "TikTok Ads": ["video filming", "smartphone camera", "content creator", "recording video"],
+    "Microsoft Ads": ["laptop office", "person laptop", "business computer", "office worker"],
+    "Google Analytics 4": ["analytics charts", "data dashboard", "computer graphs", "laptop charts"],
+    "Google Search Console": ["website laptop", "analytics charts", "laptop office", "computer screen"],
+    "Website CRO": ["website design", "online shopping", "laptop website", "ecommerce computer"],
+    "Product marketing": ["marketing team", "business presentation", "team meeting", "office brainstorming"],
+    "Marketing analytics": ["analytics charts", "data dashboard", "business meeting", "computer graphs"],
+    "Email marketing and marketing automation": ["email laptop", "laptop office", "smartphone email", "person computer"],
 }
+
+_STOPWORDS = {
+    "the", "and", "for", "with", "that", "this", "from", "your", "you",
+    "are", "was", "were", "will", "can", "not", "but", "have", "has",
+    "one", "two", "all", "more", "most", "than", "then", "when", "what",
+    "how", "why", "who", "into", "over", "under", "about", "after",
+    "before", "every", "each", "just", "only", "very", "much", "many",
+    "get", "got", "make", "made", "use", "using", "used", "way", "ways",
+    "day", "days", "week", "time", "work", "works", "working", "good",
+    "best", "better", "first", "last", "new", "same", "other", "people",
+}
+
+
+def _post_keywords(post_text, limit=4):
+    """Popular keywords from the post copy, most frequent first."""
+    words = re.findall(r"[a-z][a-z\-]{3,}", (post_text or "").lower())
+    counts = {}
+    for word in words:
+        if word not in _STOPWORDS:
+            counts[word] = counts.get(word, 0) + 1
+    ranked = sorted(counts, key=lambda w: (-counts[w], w))
+    return ranked[:limit]
 
 
 def _load_pillow():
@@ -200,26 +233,27 @@ def _font(ImageFont, bold, size):
     return ImageFont.load_default()
 
 
-def _overlay_text(img, headline, subtitle):
-    """Overlay headline + subtitle on a 1200x627 image, like Option 1."""
-    from PIL import ImageDraw
+_ACCENTS = [(245, 158, 11), (20, 184, 166), (56, 189, 248), (244, 114, 182), (163, 230, 53)]
 
+
+def _overlay_text(img, headline, subtitle, seed=""):
+    """Small headline panel bottom-left, so the photo itself shows.
+
+    The accent colour varies by post, so consecutive images do not
+    all look identical.
+    """
+    from PIL import ImageDraw, ImageFont
+
+    accent = _ACCENTS[int(hashlib.sha256(seed.encode()).hexdigest(), 16) % len(_ACCENTS)]
     draw = ImageDraw.Draw(img, "RGBA")
-    # Dark bands top and bottom so white text stays readable.
-    draw.rectangle([0, 0, 1200, 250], fill=(11, 31, 58, 175))
-    draw.rectangle([0, 500, 1200, 627], fill=(11, 31, 58, 165))
-    draw.rectangle([80, 78, 150, 88], fill=(245, 158, 11))
-    # _font needs ImageFont; import it here to keep the helper small.
-    from PIL import ImageFont
-
-    title_font = _font(ImageFont, True, 84)
-    sub_font = _font(ImageFont, False, 32)
-    foot_font = _font(ImageFont, False, 30)
-    draw.text((80, 100), headline, font=title_font, fill=(255, 255, 255))
-    y = 205
-    for line in textwrap.wrap(subtitle, width=48)[:2]:
-        draw.text((80, y), line, font=sub_font, fill=(230, 240, 240))
-        y += 42
+    draw.rectangle([0, 627 - 190, 1200, 627], fill=(8, 20, 38, 168))
+    draw.rectangle([64, 627 - 158, 64 + 72, 627 - 148], fill=accent)
+    title_font = _font(ImageFont, True, 64)
+    sub_font = _font(ImageFont, False, 29)
+    draw.text((64, 627 - 132), headline, font=title_font, fill=(255, 255, 255))
+    lines = textwrap.wrap(subtitle, width=62)[:1]
+    if lines:
+        draw.text((64, 627 - 52), lines[0], font=sub_font, fill=(225, 238, 240))
     return img
 
 
@@ -247,69 +281,168 @@ def _minimal_card(topic):
     return buf.getvalue(), "image/png"
 
 
+def _openverse_candidates(query):
+    """Openly licensed photo candidates from Openverse (free, no key)."""
+    out = []
+    try:
+        search = requests.get(
+            "https://api.openverse.org/v1/images/",
+            params={"q": query, "license_type": "commercial", "page_size": 20},
+            timeout=30,
+        )
+        if search.status_code == 200:
+            relevant = {
+                "laptop", "computer", "office", "business", "person", "people",
+                "man", "woman", "meeting", "team", "work", "working", "screen",
+                "phone", "smartphone", "mobile", "data", "chart", "graph",
+                "marketing", "professional", "desk", "technology", "internet",
+                "website", "analytics", "presentation", "coworking",
+            }
+            irrelevant = {
+                "flip-flop", "flipflop", "shoe", "shoes", "drawing", "sketch",
+                "cartoon", "toy", "game", "games", "console", "doodle",
+                "illustration", "painting", "animal", "dog", "cat", "food",
+                "screenshot", "diagram", "infographic", "slide", "slides",
+            }
+            for result in search.json().get("results", []):
+                url = result.get("url")
+                tags = {(t.get("name") or "").lower() for t in (result.get("tags") or [])}
+                if tags & irrelevant:
+                    continue
+                if tags and not (tags & relevant):
+                    continue
+                if url and (result.get("width") or 0) >= 900:
+                    out.append({
+                        "url": url,
+                        "credit": f"{result.get('creator', 'unknown')} "
+                                  f"({result.get('license', 'unknown')}) — "
+                                  f"{result.get('foreign_landing_url', '')}",
+                    })
+    except Exception as exc:  # noqa: BLE001
+        print(f"Openverse search failed for {query!r}: {exc}")
+    return out
+
+
+
+def _pexels_candidates(query):
+    """High-quality licensed photos from Pexels, if a free API key is set.
+
+    Abdullah can add PEXELS_API_KEY as a GitHub secret (free key from
+    pexels.com/api). Pexels photos are free to use commercially, unlike
+    Google Images results. Without the key this returns nothing and
+    Openverse is used instead.
+    """
+    key = os.environ.get("PEXELS_API_KEY", "").strip()
+    if not key:
+        return []
+    out = []
+    try:
+        search = requests.get(
+            "https://api.pexels.com/v1/search",
+            params={"query": query, "per_page": 20, "orientation": "landscape"},
+            headers={"Authorization": key},
+            timeout=30,
+        )
+        if search.status_code == 200:
+            for photo in search.json().get("photos", []):
+                src = photo.get("src") or {}
+                url = src.get("large2x") or src.get("large") or src.get("original")
+                if url and (photo.get("width") or 0) >= 900:
+                    out.append({
+                        "url": url,
+                        "credit": f"{photo.get('photographer', 'unknown')} via Pexels — {photo.get('url', '')}",
+                    })
+    except Exception as exc:  # noqa: BLE001
+        print(f"Pexels search failed for {query!r}: {exc}")
+    return out
+
+
 def generate_image(topic, post_text=""):
     headline, _, subtitle = topic.partition(" — ")
     headline = headline.strip()
     subtitle = subtitle.strip()
-    query = PHOTO_QUERIES.get(headline, headline + " business marketing")
-    # Openverse: free, no API key, openly licensed photos.
-    try:
-        search = requests.get(
-            "https://api.openverse.org/v1/images/",
-            params={
-                "q": query,
-                "license_type": "commercial",
-                "page_size": 5,
-            },
-            timeout=30,
-        )
-        if search.status_code == 200:
-            for result in search.json().get("results", []):
-                url = result.get("url")
-                if not url:
+
+    # Keywords from the post copy, as Abdullah asked, mapped to visual
+    # concepts so the photo stays relevant. Licensed sources only —
+    # not Google Images, whose results are mostly copyrighted.
+    keywords = _post_keywords(post_text)
+    print(f"Image keywords from post: {keywords}")
+    visual = {
+        "audience": "people meeting", "video": "filming smartphone",
+        "dashboard": "charts screen", "dashboards": "charts screen",
+        "email": "laptop inbox", "search": "laptop searching",
+        "website": "website laptop", "conversion": "online shopping",
+        "revenue": "business graphs", "leads": "business meeting",
+        "targeting": "professional people office", "content": "creator laptop",
+        "analytics": "data charts laptop", "campaign": "marketing team",
+        "brand": "business presentation", "customer": "people talking office",
+        "customers": "people talking office",
+    }
+    seed = f"{datetime.date.today().isoformat()}|{headline}|{post_text[:200]}"
+    topic_queries = list(PHOTO_QUERIES.get(headline, [headline + " business marketing"]))
+    # Rotate which topic search goes first, by date + post.
+    rotate = int(hashlib.sha256(seed.encode()).hexdigest(), 16) % len(topic_queries)
+    queries = topic_queries[rotate:] + topic_queries[:rotate]
+
+    candidates = []
+    seen = set()
+    for query in queries:
+        for candidate in _pexels_candidates(query) + _openverse_candidates(query):
+            if candidate["url"] not in seen:
+                seen.add(candidate["url"])
+                candidates.append(candidate)
+        if len(candidates) >= 30:
+            break
+    print(f"Licensed photo candidates found: {len(candidates)}")
+
+    if candidates:
+        # Choose by hash of date + post, not always the first result,
+        # so images vary day to day. Try that pick first, then walk
+        # through the rest of the pool if a download fails.
+        # Only pick from the most relevant few, so variety does not
+        # come at the cost of an irrelevant photo.
+        start = int(hashlib.sha256(seed.encode()).hexdigest(), 16) % min(8, len(candidates))
+        ordered = candidates[start:] + candidates[:start]
+        for candidate in ordered:
+            url = candidate["url"]
+            try:
+                photo_res = requests.get(
+                    url,
+                    headers={"User-Agent": "linkedin-daily-agent/1.0"},
+                    timeout=30,
+                )
+                if (
+                    photo_res.status_code != 200
+                    or "image" not in photo_res.headers.get("Content-Type", "")
+                    or len(photo_res.content) < 30000
+                ):
                     continue
-                try:
-                    photo_res = requests.get(
-                        url,
-                        headers={"User-Agent": "linkedin-daily-agent/1.0"},
-                        timeout=30,
-                    )
-                    if (
-                        photo_res.status_code != 200
-                        or "image" not in photo_res.headers.get("Content-Type", "")
-                        or len(photo_res.content) < 20000
-                    ):
-                        continue
-                    Image, ImageDraw, ImageFont = _load_pillow()
-                    photo = Image.open(io.BytesIO(photo_res.content)).convert("RGB")
-                    # Crop to 1200x627.
-                    w, h = photo.size
-                    target = 1200 / 627
-                    if w / h > target:
-                        nw = int(h * target)
-                        x = (w - nw) // 2
-                        photo = photo.crop((x, 0, x + nw, h))
-                    else:
-                        nh = int(w / target)
-                        y = (h - nh) // 2
-                        photo = photo.crop((0, y, w, y + nh))
-                    photo = photo.resize((1200, 627))
-                    photo = _overlay_text(photo, headline, subtitle)
-                    buf = io.BytesIO()
-                    photo.save(buf, format="JPEG", quality=92)
-                    print(f"Real stock photo used: {url}")
-                    print(
-                        f"Photo credit: {result.get('creator', 'unknown')} "
-                        f"({result.get('license', 'unknown')}) — "
-                        f"{result.get('foreign_landing_url', '')}"
-                    )
-                    return buf.getvalue(), "image/jpeg"
-                except Exception as exc:  # noqa: BLE001 — try next photo
-                    print(f"Stock photo download failed, trying next: {exc}")
+                Image, ImageDraw, ImageFont = _load_pillow()
+                photo = Image.open(io.BytesIO(photo_res.content)).convert("RGB")
+                if photo.size[0] < 900 or photo.size[1] < 450:
                     continue
-        print("No usable stock photo found, falling back to minimal card.")
-    except Exception as exc:  # noqa: BLE001 — fall back to minimal card
-        print(f"Stock photo search failed, falling back to minimal card: {exc}")
+                w, h = photo.size
+                target = 1200 / 627
+                if w / h > target:
+                    nw = int(h * target)
+                    # Vary the crop window by seed, not always centre.
+                    offset = int(hashlib.sha256((seed + url).encode()).hexdigest(), 16) % max(1, w - nw + 1)
+                    photo = photo.crop((offset, 0, offset + nw, h))
+                else:
+                    nh = int(w / target)
+                    offset = int(hashlib.sha256((seed + url).encode()).hexdigest(), 16) % max(1, h - nh + 1)
+                    photo = photo.crop((0, offset, w, offset + nh))
+                photo = photo.resize((1200, 627))
+                photo = _overlay_text(photo, headline, subtitle, seed=seed)
+                buf = io.BytesIO()
+                photo.save(buf, format="JPEG", quality=92)
+                print(f"Real stock photo used: {url}")
+                print(f"Photo credit: {candidate['credit']}")
+                return buf.getvalue(), "image/jpeg"
+            except Exception as exc:  # noqa: BLE001 — try next photo
+                print(f"Stock photo download failed, trying next: {exc}")
+                continue
+    print("No usable stock photo found, falling back to minimal card.")
     try:
         return _minimal_card(topic)
     except Exception as exc:  # noqa: BLE001 — image is best-effort only
