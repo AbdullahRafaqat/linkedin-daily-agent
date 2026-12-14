@@ -79,6 +79,15 @@ if today == datetime.date(2026, 12, 11):
     print("Skipping today's run (11 Dec 2026) as requested — no post published.")
     raise SystemExit(0)
 
+# Skip 14 Dec 2026 scheduled run, as requested by Abdullah on
+# 14 Dec 2026: he already ran the workflow manually that morning
+# and it published with the fixed designed graphic, so a delayed
+# scheduled 09:00 PKT run landing later that day must not post a
+# duplicate. Normal daily posting resumes 15 Dec automatically.
+if today == datetime.date(2026, 12, 14):
+    print("Skipping 14 Dec 2026 run — already posted manually today, no duplicate.")
+    raise SystemExit(0)
+
 TOPIC = TOPICS[today.toordinal() % len(TOPICS)]
 
 
