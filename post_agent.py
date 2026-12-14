@@ -84,9 +84,24 @@ if today == datetime.date(2026, 12, 11):
 # and it published with the fixed designed graphic, so a delayed
 # scheduled 09:00 PKT run landing later that day must not post a
 # duplicate. Normal daily posting resumes 15 Dec automatically.
-if today == datetime.date(2026, 12, 14):
-    print("Skipping 14 Dec 2026 run — already posted manually today, no duplicate.")
+if today == datetime.date(2026, 12, 14) and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+    print("Skipping 14 Dec 2026 scheduled run — already posted manually today, no duplicate.")
     raise SystemExit(0)
+
+# Very late scheduled runs skip instead of posting a duplicate.
+# GitHub often delays the 04:00 UTC (09:00 PKT) schedule by hours.
+# Abdullah authorised on 14 Dec 2026 a daily 11:00 PKT check that
+# triggers the workflow manually if it has not run by then, so a
+# scheduled run arriving after 06:00 UTC (11:00 PKT) must not post
+# a second time. Manual (workflow_dispatch) runs always proceed.
+if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    if now_utc.hour >= 6:
+        print(
+            f"Skipping very late scheduled run at {now_utc:%H:%M} UTC — "
+            "the 11:00 PKT check handles today's post, no duplicate."
+        )
+        raise SystemExit(0)
 
 TOPIC = TOPICS[today.toordinal() % len(TOPICS)]
 
