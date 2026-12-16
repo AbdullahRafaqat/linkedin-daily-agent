@@ -141,12 +141,13 @@ print(f"Today's topic: {TOPIC}")
 # (was "https://googleapis.com" — no model, no generateContent path.)
 
 prompt = (
-    f"Write a concise, insightful LinkedIn post (under 150 words) sharing a practical, "
+    f"Write a complete LinkedIn post of 90 to 130 words sharing a practical, "
     f"specific tip about this digital marketing topic: {TOPIC}. "
     f"Give one concrete example or a number a marketer can actually use — not generic "
     f"advice. Use a natural, conversational tone, as if an experienced digital marketer "
     f"is sharing what actually worked for them. Do not use hashtags, emojis, or robotic "
-    f"buzzwords. Start with a strong hook line."
+    f"buzzwords. Start with a strong hook line. The post must be complete: finish every "
+    f"sentence, end with a full concluding sentence, and never stop mid-sentence."
 )
 
 gemini_url = (
@@ -154,20 +155,45 @@ gemini_url = (
     f"models/{TEXT_MODEL}:generateContent"
 )
 
-ai_res = requests.post(
-    gemini_url,
-    params={"key": GEMINI_KEY},
-    json={"contents": [{"parts": [{"text": prompt}]}]},
-    timeout=60,
-)
+def _generate_post_text():
+    res = requests.post(
+        gemini_url,
+        params={"key": GEMINI_KEY},
+        json={
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"maxOutputTokens": 2048, "temperature": 0.8},
+        },
+        timeout=60,
+    )
+    if res.status_code != 200:
+        raise RuntimeError(f"Gemini API failed ({res.status_code}): {res.text}")
+    try:
+        candidate = res.json()["candidates"][0]
+        text = candidate["content"]["parts"][0]["text"].strip()
+        finish = candidate.get("finishReason", "")
+    except (KeyError, IndexError, TypeError) as exc:
+        raise RuntimeError(f"Gemini returned an unexpected response: {res.text}") from exc
+    return text, finish
 
-if ai_res.status_code != 200:
-    raise RuntimeError(f"Gemini API failed ({ai_res.status_code}): {ai_res.text}")
 
-try:
-    post_text = ai_res.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-except (KeyError, IndexError, TypeError) as exc:
-    raise RuntimeError(f"Gemini returned an unexpected response: {ai_res.text}") from exc
+def _complete_post(text):
+    """True only for a full caption: enough words, ends a sentence."""
+    return len(text.split()) >= 60 and text.rstrip().endswith((".", "!", "?"))
+
+
+post_text, finish_reason = _generate_post_text()
+if finish_reason == "MAX_TOKENS" or not _complete_post(post_text):
+    print(f"Caption looked incomplete (finish={finish_reason}); regenerating once.")
+    post_text, finish_reason = _generate_post_text()
+
+if not _complete_post(post_text):
+    # Never publish a caption that stops mid-sentence: keep whole
+    # sentences only, and fail loudly if too little survives.
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", post_text) if s.strip()]
+    whole = [s for s in sentences if s.endswith((".", "!", "?"))]
+    post_text = " ".join(whole)
+    if len(post_text.split()) < 40:
+        raise RuntimeError("Gemini returned an incomplete caption twice; not posting.")
 
 if not post_text:
     raise RuntimeError("Gemini returned an empty post.")
@@ -458,14 +484,9 @@ def _designed_graphic(topic, post_text=""):
         headline_topic, ((17, 24, 39), (30, 58, 138), (147, 197, 253), "chart")
     )
 
-    # Headline from the post hook (first sentence), body from the next.
-    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+", post_text.strip()) if x.strip()]
-    hook = sentences[0] if sentences else headline_topic
-    if len(hook) > 90:
-        hook = hook[:87].rsplit(" ", 1)[0] + "…"
-    body = " ".join(sentences[1:3]) if len(sentences) > 1 else subtitle
-    if len(body) > 180:
-        body = body[:177].rsplit(" ", 1)[0] + "…"
+    # Minimal text on the image (Abdullah, 16 Dec 2026): heavy text
+    # duplicates the caption and limits reach. Only the topic heading,
+    # the visual infographic, and the subtitle line at the bottom.
 
     img = Image.new("RGB", (1200, 627), top)
     draw = ImageDraw.Draw(img, "RGBA")
@@ -475,20 +496,19 @@ def _designed_graphic(topic, post_text=""):
     for x, y, r in [(1080, 60, 200), (1140, 540, 150), (60, 580, 110)]:
         draw.ellipse([x - r, y - r, x + r, y + r], fill=(255, 255, 255, 22))
 
-    # Left text column: x 64..604, never under the card (starts 650).
-    draw.text((64, 52), headline_topic.upper(), font=_font(ImageFont, True, 29), fill=accent)
-    hook_font, hook_lines = _fit_font(draw, hook, True, 56, 520, 3)
-    y = 100
-    for line in hook_lines:
-        draw.text((64, y), line, font=hook_font, fill=(255, 255, 255))
-        y += int(hook_font.size * 1.18)
-    y += 18
-    body_font = _font(ImageFont, False, 30)
-    for line in _wrap_to_width(draw, body, body_font, 520, 4):
-        draw.text((64, y), line, font=body_font, fill=(226, 238, 245))
-        y += 40
-    draw.rectangle([64, 548, 136, 556], fill=accent)
-    draw.text((64, 568), subtitle, font=_font(ImageFont, False, 25), fill=(205, 225, 235))
+    # Left column: big topic heading only, subtitle at the bottom.
+    draw.rectangle([64, 196, 136, 206], fill=accent)
+    head_font, head_lines = _fit_font(draw, headline_topic, True, 84, 520, 3)
+    y = 228
+    for line in head_lines:
+        draw.text((64, y), line, font=head_font, fill=(255, 255, 255))
+        y += int(head_font.size * 1.15)
+    draw.rectangle([64, 518, 136, 526], fill=accent)
+    sub_font, sub_lines = _fit_font(draw, subtitle, False, 30, 520, 2)
+    y = 540
+    for line in sub_lines:
+        draw.text((64, y), line, font=sub_font, fill=(226, 238, 245))
+        y += int(sub_font.size * 1.25)
 
     # Right visual card: x 650..1136.
     draw.rounded_rectangle([650, 88, 1136, 539], radius=26, fill=(255, 255, 255, 246))
